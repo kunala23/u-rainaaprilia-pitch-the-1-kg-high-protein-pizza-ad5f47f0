@@ -3,7 +3,23 @@
 // Gate: /output/entry.txt must be UTF-8 text of 1 to 600 characters,
 // not only white space. The program runs with no network and no secrets:
 // everything it needs is the pitch below, written into this file.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
+// Errors that mean "/output is not usable here" (local run outside the
+// grading sandbox): only these fall back to a local output/ directory.
+// Any other write failure is rethrown instead of silently landing
+// somewhere the gate never reads.
+const FALLBACK_CODES = new Set(["EACCES", "EPERM", "EROFS", "ENOENT", "ENOTDIR"]);
+
+function writeVerified(path: string, text: string): void {
+  writeFileSync(path, text, "utf8");
+  // Read back and verify: a silent partial or mismatched write must fail
+  // loudly instead of printing success while the gate reads something else.
+  const back = readFileSync(path, "utf8");
+  if (back !== text) {
+    throw new Error(`verification failed: ${path} does not match the pitch`);
+  }
+}
 
 const PITCH = `One kilo of pizza, about 140 grams of protein — no chalky compromise.
 
@@ -19,15 +35,18 @@ function main(): void {
   if (length < 1 || length > 600) {
     throw new Error(`pitch must be 1-600 characters, got ${length}`);
   }
+  const bytes = Buffer.byteLength(text, "utf8");
   try {
     mkdirSync("/output", { recursive: true });
-    writeFileSync("/output/entry.txt", text, "utf8");
-    console.log(`wrote /output/entry.txt (${length} characters)`);
+    writeVerified("/output/entry.txt", text);
+    console.log(`wrote /output/entry.txt (${length} characters, ${bytes} bytes, verified)`);
   } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (!code || !FALLBACK_CODES.has(code)) throw err;
     // Local runs outside the grading sandbox may not have /output.
     mkdirSync("output", { recursive: true });
-    writeFileSync("output/entry.txt", text, "utf8");
-    console.log(`wrote output/entry.txt (${length} characters)`);
+    writeVerified("output/entry.txt", text);
+    console.log(`wrote output/entry.txt (${length} characters, ${bytes} bytes, verified)`);
   }
 }
 
